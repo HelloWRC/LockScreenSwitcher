@@ -66,7 +66,9 @@ internal sealed unsafe class IslandWindow
                 HWND host = window;
                 view = new SwitcherView(
                     () => PInvoke.PostMessage(host, WorkCompleted, default, default),
-                    () => FitWindow());
+                    () => FitWindow(),
+                    () => PInvoke.PostMessage(host, PInvoke.WM_CLOSE, default, default),
+                    SystemEnvironment.Check());
                 source.Content = view.Root;
                 view.Root.ActualThemeChanged += OnThemeChanged;
                 OnThemeChanged(view.Root, null);
@@ -162,7 +164,7 @@ internal sealed unsafe class IslandWindow
     private void FitWindow(bool center = false, RECT* suggested = null, uint dpi = 0)
     {
         dpi = dpi == 0 ? PInvoke.GetDpiForWindow(window) : dpi;
-        int clientHeight = view?.HasError == true ? 583 : 541;
+        int clientHeight = view?.NeedsExpandedHeight == true ? 583 : 541;
         var bounds = new RECT
         {
             right = (int)Math.Round(429 * dpi / 96d),

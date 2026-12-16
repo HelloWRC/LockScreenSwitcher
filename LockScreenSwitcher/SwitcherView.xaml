@@ -67,7 +67,7 @@
     <StackPanel Grid.Row="2">
         <Border Height="1" Margin="8,17,0,17"
                 Background="{ThemeResource SystemControlForegroundBaseLowBrush}" />
-        <TextBlock Margin="16,0" FontSize="14" LineHeight="16" MinHeight="32"
+        <TextBlock x:Name="RestartWarning" Margin="16,0" FontSize="14" LineHeight="16" MinHeight="32"
                    TextWrapping="Wrap"
                    Foreground="{ThemeResource SystemControlErrorTextForegroundBrush}"
                    Text="确认后将重启文件资源管理器（Explorer），当前打开的文件窗口状态将可能丢失。" />

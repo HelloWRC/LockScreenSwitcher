@@ -13,15 +13,17 @@ namespace LockScreenSwitcher;
 
 internal sealed class SwitcherView
 {
-    private enum State { Loading, Ready, Applying, Done, Error }
+    private enum State { Loading, Ready, Applying, Done, Error, Incompatible }
 
     private readonly Action notifyWorkCompleted;
     private readonly Action updateWindowSize;
+    private readonly Action closeWindow;
     private readonly ListView providers;
     private readonly DataTemplate rowTemplate;
     private readonly Button confirm;
     private readonly ProgressRing progress;
     private readonly FontIcon success;
+    private readonly TextBlock restartWarning;
     private readonly ScrollViewer errorPanel;
     private readonly TextBlock errorText;
     private BitmapImage? missingLogo;
@@ -30,7 +32,8 @@ internal sealed class SwitcherView
 
     internal Grid Root { get; }
     internal bool IsApplying => state == State.Applying;
-    internal bool HasError => state == State.Error;
+    internal bool HasError => state is State.Error or State.Incompatible;
+    internal bool NeedsExpandedHeight => state == State.Error;
     internal bool CanReceiveFocus => state is not (State.Loading or State.Applying);
 
     [DynamicWindowsRuntimeCast(typeof(Grid))]
@@ -41,10 +44,12 @@ internal sealed class SwitcherView
     [DynamicWindowsRuntimeCast(typeof(FontIcon))]
     [DynamicWindowsRuntimeCast(typeof(ScrollViewer))]
     [DynamicWindowsRuntimeCast(typeof(TextBlock))]
-    internal SwitcherView(Action notifyWorkCompleted, Action updateWindowSize)
+    internal SwitcherView(Action notifyWorkCompleted, Action updateWindowSize, Action closeWindow,
+        string? incompatibilityError = null)
     {
         this.notifyWorkCompleted = notifyWorkCompleted;
         this.updateWindowSize = updateWindowSize;
+        this.closeWindow = closeWindow;
 
         using var reader = new StreamReader(OpenResource("SwitcherView.xaml"));
         Root = (Grid)XamlReader.Load(reader.ReadToEnd());
@@ -53,6 +58,7 @@ internal sealed class SwitcherView
         confirm = (Button)Root.FindName("Confirm");
         progress = (ProgressRing)Root.FindName("Progress");
         success = (FontIcon)Root.FindName("Success");
+        restartWarning = (TextBlock)Root.FindName("RestartWarning");
         errorPanel = (ScrollViewer)Root.FindName("ErrorPanel");
         errorText = (TextBlock)Root.FindName("ErrorText");
 
@@ -68,6 +74,12 @@ internal sealed class SwitcherView
                 UpdateControls();
             }
         };
+        if (incompatibilityError is not null)
+        {
+            state = State.Incompatible;
+            errorText.Text = incompatibilityError;
+        }
+
         UpdateControls();
     }
 
@@ -100,6 +112,13 @@ internal sealed class SwitcherView
                 }
             }
 
+            if (state == State.Incompatible)
+            {
+                RaiseLiveRegionChanged(errorText);
+                RestoreFocus();
+                return;
+            }
+
             ChangeState(State.Ready);
             RestoreFocus();
         });
@@ -116,7 +135,7 @@ internal sealed class SwitcherView
                 providers.Focus(FocusState.Programmatic);
             }
         }
-        else if (state is State.Done or State.Error)
+        else if (state is State.Done or State.Error or State.Incompatible)
         {
             confirm.Focus(FocusState.Programmatic);
         }
@@ -173,6 +192,12 @@ internal sealed class SwitcherView
     [DynamicWindowsRuntimeCast(typeof(ListViewItem))]
     private void Confirm()
     {
+        if (state == State.Incompatible)
+        {
+            closeWindow();
+            return;
+        }
+
         if (!CanReceiveFocus || providers.SelectedItem is not ListViewItem { Tag: string aumid })
         {
             return;
@@ -197,7 +222,10 @@ internal sealed class SwitcherView
             }
             catch (Exception exception)
             {
-                ChangeState(State.Error, exception.Message);
+                if (state != State.Incompatible)
+                {
+                    ChangeState(State.Error, exception.Message);
+                }
             }
         };
         _ = task.ContinueWith(_ => notifyWorkCompleted(),
@@ -213,33 +241,38 @@ internal sealed class SwitcherView
 
     private void ChangeState(State next, string? error = null)
     {
-        bool hadError = HasError;
+        bool hadExpandedHeight = NeedsExpandedHeight;
         state = next;
         errorText.Text = error ?? string.Empty;
         UpdateControls();
-        if (hadError != HasError)
+        if (hadExpandedHeight != NeedsExpandedHeight)
         {
             updateWindowSize();
         }
 
         if (next is State.Done or State.Error)
         {
-            FrameworkElement status = next == State.Done ? success : errorText;
-            (FrameworkElementAutomationPeer.FromElement(status) ??
-                FrameworkElementAutomationPeer.CreatePeerForElement(status))?
-                .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            RaiseLiveRegionChanged(next == State.Done ? success : errorText);
             RestoreFocus();
         }
     }
 
+    private static void RaiseLiveRegionChanged(FrameworkElement status) =>
+        (FrameworkElementAutomationPeer.FromElement(status) ??
+            FrameworkElementAutomationPeer.CreatePeerForElement(status))?
+            .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+
     private void UpdateControls()
     {
         bool busy = !CanReceiveFocus;
-        providers.IsEnabled = !busy;
-        confirm.IsEnabled = !busy && providers.SelectedIndex >= 0;
+        bool incompatible = state == State.Incompatible;
+        providers.IsEnabled = !busy && !incompatible;
+        confirm.IsEnabled = incompatible || (!busy && providers.SelectedIndex >= 0);
         progress.IsActive = busy;
         progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         success.Visibility = state == State.Done ? Visibility.Visible : Visibility.Collapsed;
+        restartWarning.Visibility = incompatible ? Visibility.Collapsed : Visibility.Visible;
+        errorPanel.Margin = new Thickness(16, incompatible ? 0 : 10, 16, 0);
         errorPanel.Visibility = HasError ? Visibility.Visible : Visibility.Collapsed;
     }
 
